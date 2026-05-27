@@ -1,0 +1,993 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GRAVITY 自動読み上げ</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.0.4/tesseract.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Noto+Sans+JP:wght@300;400;500&display=swap');
+
+  :root {
+    --bg: #0a0a12;
+    --surface: #12121e;
+    --card: #1a1a2e;
+    --border: #2a2a4a;
+    --accent: #7c3aed;
+    --accent2: #a855f7;
+    --glow: #c084fc;
+    --text: #e2e2f0;
+    --muted: #6b6b8a;
+    --danger: #ef4444;
+    --success: #22c55e;
+    --warn: #f59e0b;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Noto Sans JP', sans-serif;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Animated background */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background:
+      radial-gradient(ellipse 60% 50% at 20% 10%, rgba(124,58,237,0.15) 0%, transparent 60%),
+      radial-gradient(ellipse 40% 40% at 80% 80%, rgba(168,85,247,0.10) 0%, transparent 60%);
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .container {
+    position: relative;
+    z-index: 1;
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 32px 24px;
+  }
+
+  /* Header */
+  header {
+    text-align: center;
+    margin-bottom: 40px;
+  }
+
+  .logo {
+    font-family: 'Orbitron', monospace;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 6px;
+    color: var(--glow);
+    text-transform: uppercase;
+    margin-bottom: 12px;
+    opacity: 0.8;
+  }
+
+  h1 {
+    font-family: 'Orbitron', monospace;
+    font-size: clamp(22px, 4vw, 36px);
+    font-weight: 900;
+    background: linear-gradient(135deg, #fff 0%, var(--glow) 60%, var(--accent2) 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+    line-height: 1.2;
+    margin-bottom: 8px;
+  }
+
+  .subtitle {
+    color: var(--muted);
+    font-size: 13px;
+    letter-spacing: 1px;
+  }
+
+  /* Grid layout */
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+
+  @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+
+  /* Card */
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 20px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--accent2), transparent);
+    opacity: 0.5;
+  }
+
+  .card-label {
+    font-family: 'Orbitron', monospace;
+    font-size: 10px;
+    letter-spacing: 3px;
+    color: var(--accent2);
+    text-transform: uppercase;
+    margin-bottom: 14px;
+  }
+
+  /* Preview area */
+  .preview-wrap {
+    grid-column: 1 / -1;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 20px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .preview-wrap::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--accent2), transparent);
+    opacity: 0.5;
+  }
+
+  #previewCanvas {
+    width: 100%;
+    border-radius: 8px;
+    background: #000;
+    display: block;
+    min-height: 200px;
+    border: 1px solid var(--border);
+  }
+
+  .preview-controls {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 14px;
+    flex-wrap: wrap;
+  }
+
+  /* OCR region selector */
+  .region-hint {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 8px;
+  }
+
+  /* Buttons */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 20px;
+    border-radius: 10px;
+    border: none;
+    font-family: 'Orbitron', monospace;
+    font-size: 11px;
+    letter-spacing: 2px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.2s;
+    text-transform: uppercase;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .btn-primary {
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    color: #fff;
+    box-shadow: 0 0 20px rgba(124,58,237,0.4);
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    box-shadow: 0 0 30px rgba(124,58,237,0.7);
+    transform: translateY(-1px);
+  }
+
+  .btn-secondary {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+  }
+
+  .btn-secondary:hover:not(:disabled) {
+    border-color: var(--accent2);
+    color: var(--glow);
+  }
+
+  .btn-danger {
+    background: rgba(239,68,68,0.15);
+    color: var(--danger);
+    border: 1px solid rgba(239,68,68,0.3);
+  }
+
+  .btn-danger:hover:not(:disabled) {
+    background: rgba(239,68,68,0.25);
+    border-color: var(--danger);
+  }
+
+  /* Status indicator */
+  .status-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--muted);
+    display: inline-block;
+    flex-shrink: 0;
+    transition: background 0.3s;
+  }
+
+  .status-dot.active {
+    background: var(--success);
+    box-shadow: 0 0 8px var(--success);
+    animation: pulse 1.5s infinite;
+  }
+
+  .status-dot.capturing {
+    background: var(--warn);
+    box-shadow: 0 0 8px var(--warn);
+    animation: pulse 1s infinite;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+
+  /* Settings */
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+
+  .setting-row:last-child { margin-bottom: 0; }
+
+  .setting-label {
+    font-size: 13px;
+    color: var(--text);
+  }
+
+  .setting-sub {
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+
+  input[type="range"] {
+    -webkit-appearance: none;
+    width: 120px;
+    height: 4px;
+    background: var(--border);
+    border-radius: 2px;
+    outline: none;
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 14px; height: 14px;
+    border-radius: 50%;
+    background: var(--accent2);
+    cursor: pointer;
+  }
+
+  input[type="number"] {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 6px 10px;
+    width: 80px;
+    font-family: 'Orbitron', monospace;
+    font-size: 12px;
+    text-align: center;
+  }
+
+  select {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 12px;
+    cursor: pointer;
+    width: 100%;
+  }
+
+  /* Toggle */
+  .toggle {
+    position: relative;
+    width: 40px; height: 22px;
+  }
+
+  .toggle input { opacity: 0; width: 0; height: 0; }
+
+  .toggle-slider {
+    position: absolute;
+    inset: 0;
+    background: var(--border);
+    border-radius: 22px;
+    cursor: pointer;
+    transition: 0.3s;
+  }
+
+  .toggle-slider::before {
+    content: '';
+    position: absolute;
+    height: 16px; width: 16px;
+    left: 3px; bottom: 3px;
+    background: #fff;
+    border-radius: 50%;
+    transition: 0.3s;
+  }
+
+  .toggle input:checked + .toggle-slider {
+    background: var(--accent);
+  }
+
+  .toggle input:checked + .toggle-slider::before {
+    transform: translateX(18px);
+  }
+
+  /* Log */
+  .log-area {
+    grid-column: 1 / -1;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 20px;
+  }
+
+  .log-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+
+  #logList {
+    height: 200px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  #logList::-webkit-scrollbar { width: 4px; }
+  #logList::-webkit-scrollbar-track { background: transparent; }
+  #logList::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+  .log-item {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--surface);
+    font-size: 13px;
+    animation: slideIn 0.2s ease;
+  }
+
+  @keyframes slideIn {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .log-time {
+    color: var(--muted);
+    font-size: 11px;
+    font-family: 'Orbitron', monospace;
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+
+  .log-text { flex: 1; line-height: 1.5; }
+
+  .log-item.speaking { border-left: 2px solid var(--accent2); }
+  .log-item.info { border-left: 2px solid var(--muted); }
+  .log-item.ocr { border-left: 2px solid var(--warn); font-size: 11px; color: var(--muted); }
+
+  /* OCR region overlay */
+  .crop-info {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 12px;
+    color: var(--muted);
+    flex: 1;
+  }
+
+  /* Voice select */
+  #voiceSelect { margin-top: 8px; }
+
+  /* Textarea for keyword filter */
+  .filter-input {
+    width: 100%;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 12px;
+    resize: none;
+    height: 56px;
+    margin-top: 8px;
+    font-family: 'Noto Sans JP', sans-serif;
+  }
+
+  .filter-input::placeholder { color: var(--muted); }
+
+  .val-display {
+    font-family: 'Orbitron', monospace;
+    font-size: 12px;
+    color: var(--glow);
+    min-width: 30px;
+    text-align: right;
+  }
+
+  /* Empty state */
+  .empty-log {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    color: var(--muted);
+    font-size: 13px;
+    letter-spacing: 1px;
+  }
+
+  .step-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px; height: 20px;
+    border-radius: 50%;
+    background: var(--accent);
+    font-size: 11px;
+    font-weight: 700;
+    font-family: 'Orbitron', monospace;
+    flex-shrink: 0;
+  }
+
+  .how-to {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 6px;
+  }
+
+  .how-to-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <header>
+    <div class="logo">◈ Auto Voice System</div>
+    <h1>GRAVITY<br>読み上げBot</h1>
+    <p class="subtitle">画面共有 → OCR → 音声合成 by Web Speech API</p>
+  </header>
+
+  <!-- Step 1: Screen share -->
+  <div class="preview-wrap" style="margin-bottom:16px">
+    <div class="card-label">Step 1 — 画面共有</div>
+
+    <div class="how-to">
+      <div class="how-to-item"><span class="step-badge">1</span>「画面共有を開始」を押してGRAVITYのウィンドウを選択</div>
+      <div class="how-to-item"><span class="step-badge">2</span>プレビューに映ったらチャット欄の範囲を設定</div>
+      <div class="how-to-item"><span class="step-badge">3</span>「読み上げ開始」を押す</div>
+    </div>
+
+    <canvas id="previewCanvas" width="800" height="240" style="margin-top:14px"></canvas>
+
+    <div class="preview-controls">
+      <button class="btn btn-primary" id="startCapture">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 10l4.553-2.069A1 1 0 0121 8.87V15.13a1 1 0 01-1.447.898L15 14"/><rect x="2" y="6" width="13" height="12" rx="2"/></svg>
+        画面共有を開始
+      </button>
+      <button class="btn btn-danger" id="stopCapture" disabled>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>
+        停止
+      </button>
+      <div style="display:flex;align-items:center;gap:8px;margin-left:auto">
+        <span class="status-dot" id="statusDot"></span>
+        <span id="statusText" style="font-size:12px;color:var(--muted)">待機中</span>
+      </div>
+    </div>
+
+    <div class="region-hint" id="regionHint">
+      💡 画面共有後、プレビュー上をドラッグしてOCR範囲（チャット欄）を指定してください
+    </div>
+
+    <!-- Hidden canvas for OCR -->
+    <canvas id="ocrCanvas" style="display:none"></canvas>
+  </div>
+
+  <div class="grid">
+    <!-- OCR crop display -->
+    <div class="card">
+      <div class="card-label">OCR 範囲</div>
+      <div id="cropDisplay" class="crop-info">未設定（プレビューをドラッグ）</div>
+      <div style="margin-top:12px">
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">スキャン間隔</div>
+            <div class="setting-sub">短いほどリアルタイム</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <input type="range" id="intervalRange" min="1" max="10" value="3" step="1">
+            <span class="val-display" id="intervalVal">3s</span>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">重複スキップ</div>
+            <div class="setting-sub">同じ文を読まない</div>
+          </div>
+          <label class="toggle">
+            <input type="checkbox" id="dedupToggle" checked>
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <!-- Voice settings -->
+    <div class="card">
+      <div class="card-label">音声設定</div>
+      <select id="voiceSelect"><option>音声を読み込み中...</option></select>
+      <div style="margin-top:12px">
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">速度</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <input type="range" id="rateRange" min="0.5" max="2" value="1" step="0.1">
+            <span class="val-display" id="rateVal">1.0</span>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">音量</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <input type="range" id="volRange" min="0" max="1" value="1" step="0.1">
+            <span class="val-display" id="volVal">1.0</span>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">ピッチ</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <input type="range" id="pitchRange" min="0.5" max="2" value="1" step="0.1">
+            <span class="val-display" id="pitchVal">1.0</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Filters -->
+    <div class="card">
+      <div class="card-label">フィルター</div>
+      <div class="setting-row" style="margin-top:4px">
+        <div>
+          <div class="setting-label">最大文字数</div>
+          <div class="setting-sub">これ以上は読まない</div>
+        </div>
+        <input type="number" id="maxChars" value="100" min="10" max="500">
+      </div>
+      <div style="margin-top:4px">
+        <div class="setting-label" style="font-size:12px">スキップキーワード（改行区切り）</div>
+        <textarea class="filter-input" id="skipWords" placeholder="例：URL&#10;www.&#10;http"></textarea>
+      </div>
+    </div>
+
+    <!-- Controls -->
+    <div class="card" style="display:flex;flex-direction:column;justify-content:space-between">
+      <div class="card-label">コントロール</div>
+      <div style="display:flex;flex-direction:column;gap:10px;flex:1;justify-content:center">
+        <button class="btn btn-primary" id="startTTS" disabled style="width:100%;justify-content:center">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          読み上げ開始
+        </button>
+        <button class="btn btn-danger" id="stopTTS" disabled style="width:100%;justify-content:center">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+          読み上げ停止
+        </button>
+        <button class="btn btn-secondary" id="testSpeech" style="width:100%;justify-content:center">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M19.07 4.93a10 10 0 010 14.14M15.54 8.46a5 5 0 010 7.07"/></svg>
+          音声テスト
+        </button>
+      </div>
+    </div>
+
+    <!-- Log -->
+    <div class="log-area">
+      <div class="log-header">
+        <div class="card-label" style="margin-bottom:0">読み上げログ</div>
+        <button class="btn btn-secondary" id="clearLog" style="padding:6px 12px;font-size:10px">クリア</button>
+      </div>
+      <div id="logList"><div class="empty-log">読み上げを開始するとここにログが表示されます</div></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ─── State ───
+let stream = null;
+let videoEl = document.createElement('video');
+videoEl.autoplay = true;
+videoEl.muted = true;
+
+let ocrInterval = null;
+let isRunning = false;
+let lastTexts = new Set();
+let cropRect = null; // {x, y, w, h} normalized 0-1
+let isDragging = false;
+let dragStart = null;
+
+const previewCanvas = document.getElementById('previewCanvas');
+const previewCtx = previewCanvas.getContext('2d');
+const ocrCanvas = document.getElementById('ocrCanvas');
+const ocrCtx = ocrCanvas.getContext('2d');
+
+// ─── Voices ───
+let voices = [];
+
+function loadVoices() {
+  voices = speechSynthesis.getVoices();
+  const sel = document.getElementById('voiceSelect');
+  sel.innerHTML = '';
+  // prefer Japanese voices
+  const jaVoices = voices.filter(v => v.lang.startsWith('ja'));
+  const otherVoices = voices.filter(v => !v.lang.startsWith('ja'));
+  [...jaVoices, ...otherVoices].forEach(v => {
+    const opt = document.createElement('option');
+    opt.value = v.name;
+    opt.textContent = `${v.name} (${v.lang})`;
+    if (v.lang.startsWith('ja')) opt.style.color = '#a855f7';
+    sel.appendChild(opt);
+  });
+}
+
+speechSynthesis.onvoiceschanged = loadVoices;
+loadVoices();
+
+// ─── Range displays ───
+const ranges = [
+  ['intervalRange', 'intervalVal', v => v + 's'],
+  ['rateRange', 'rateVal', v => parseFloat(v).toFixed(1)],
+  ['volRange', 'volVal', v => parseFloat(v).toFixed(1)],
+  ['pitchRange', 'pitchVal', v => parseFloat(v).toFixed(1)],
+];
+ranges.forEach(([id, dispId, fmt]) => {
+  const el = document.getElementById(id);
+  const disp = document.getElementById(dispId);
+  el.addEventListener('input', () => disp.textContent = fmt(el.value));
+});
+
+// ─── Screen Capture ───
+document.getElementById('startCapture').addEventListener('click', async () => {
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: 5 },
+      audio: false
+    });
+    videoEl.srcObject = stream;
+    await videoEl.play();
+
+    document.getElementById('startCapture').disabled = true;
+    document.getElementById('stopCapture').disabled = false;
+    document.getElementById('startTTS').disabled = false;
+
+    setStatus('active', '画面共有中');
+    addLog('info', '画面共有を開始しました。チャット欄をドラッグして選択してください。');
+    startPreviewLoop();
+
+    stream.getVideoTracks()[0].addEventListener('ended', () => stopCapture());
+  } catch (e) {
+    addLog('info', '画面共有がキャンセルされました: ' + e.message);
+  }
+});
+
+document.getElementById('stopCapture').addEventListener('click', stopCapture);
+
+function stopCapture() {
+  if (stream) {
+    stream.getTracks().forEach(t => t.stop());
+    stream = null;
+  }
+  stopTTS();
+  document.getElementById('startCapture').disabled = false;
+  document.getElementById('stopCapture').disabled = true;
+  document.getElementById('startTTS').disabled = true;
+  setStatus('', '待機中');
+  previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+  addLog('info', '画面共有を停止しました。');
+}
+
+// ─── Preview loop ───
+let previewAnimId = null;
+
+function startPreviewLoop() {
+  function draw() {
+    if (!stream) return;
+    if (videoEl.readyState >= 2) {
+      previewCanvas.width = videoEl.videoWidth || 800;
+      previewCanvas.height = videoEl.videoHeight || 450;
+      previewCtx.drawImage(videoEl, 0, 0);
+
+      // Draw crop rect
+      if (cropRect) {
+        const { x, y, w, h } = absRect(cropRect);
+        previewCtx.strokeStyle = '#a855f7';
+        previewCtx.lineWidth = 2;
+        previewCtx.setLineDash([6, 3]);
+        previewCtx.strokeRect(x, y, w, h);
+        previewCtx.fillStyle = 'rgba(168,85,247,0.08)';
+        previewCtx.fillRect(x, y, w, h);
+        previewCtx.setLineDash([]);
+      }
+
+      // Draw drag in progress
+      if (isDragging && dragStart && dragCurrent) {
+        const x = Math.min(dragStart.x, dragCurrent.x);
+        const y = Math.min(dragStart.y, dragCurrent.y);
+        const w = Math.abs(dragCurrent.x - dragStart.x);
+        const h = Math.abs(dragCurrent.y - dragStart.y);
+        previewCtx.strokeStyle = '#c084fc';
+        previewCtx.lineWidth = 1.5;
+        previewCtx.setLineDash([4, 2]);
+        previewCtx.strokeRect(x, y, w, h);
+        previewCtx.setLineDash([]);
+      }
+    }
+    previewAnimId = requestAnimationFrame(draw);
+  }
+  draw();
+}
+
+// ─── Crop drag ───
+let dragCurrent = null;
+
+previewCanvas.addEventListener('mousedown', (e) => {
+  if (!stream) return;
+  isDragging = true;
+  dragStart = getCanvasPos(e);
+  dragCurrent = { ...dragStart };
+});
+
+previewCanvas.addEventListener('mousemove', (e) => {
+  if (!isDragging) return;
+  dragCurrent = getCanvasPos(e);
+});
+
+previewCanvas.addEventListener('mouseup', (e) => {
+  if (!isDragging) return;
+  isDragging = false;
+  dragCurrent = getCanvasPos(e);
+  const pw = previewCanvas.width;
+  const ph = previewCanvas.height;
+  const x = Math.min(dragStart.x, dragCurrent.x) / pw;
+  const y = Math.min(dragStart.y, dragCurrent.y) / ph;
+  const w = Math.abs(dragCurrent.x - dragStart.x) / pw;
+  const h = Math.abs(dragCurrent.y - dragStart.y) / ph;
+  if (w > 0.01 && h > 0.01) {
+    cropRect = { x, y, w, h };
+    document.getElementById('cropDisplay').textContent =
+      `X:${Math.round(x*100)}% Y:${Math.round(y*100)}% W:${Math.round(w*100)}% H:${Math.round(h*100)}%`;
+    addLog('info', 'OCR範囲を設定しました。');
+  }
+});
+
+function getCanvasPos(e) {
+  const rect = previewCanvas.getBoundingClientRect();
+  const scaleX = previewCanvas.width / rect.width;
+  const scaleY = previewCanvas.height / rect.height;
+  return {
+    x: (e.clientX - rect.left) * scaleX,
+    y: (e.clientY - rect.top) * scaleY
+  };
+}
+
+function absRect(r) {
+  return {
+    x: r.x * previewCanvas.width,
+    y: r.y * previewCanvas.height,
+    w: r.w * previewCanvas.width,
+    h: r.h * previewCanvas.height
+  };
+}
+
+// ─── TTS Start/Stop ───
+document.getElementById('startTTS').addEventListener('click', startTTS);
+document.getElementById('stopTTS').addEventListener('click', stopTTS);
+
+function startTTS() {
+  if (!stream) { addLog('info', '先に画面共有を開始してください。'); return; }
+  if (!cropRect) { addLog('info', 'プレビューをドラッグしてOCR範囲を指定してください。'); return; }
+  isRunning = true;
+  document.getElementById('startTTS').disabled = true;
+  document.getElementById('stopTTS').disabled = false;
+  setStatus('capturing', '読み上げ中');
+  addLog('info', '読み上げを開始しました。');
+  scheduleOCR();
+}
+
+function stopTTS() {
+  isRunning = false;
+  clearTimeout(ocrInterval);
+  speechSynthesis.cancel();
+  document.getElementById('startTTS').disabled = !stream;
+  document.getElementById('stopTTS').disabled = true;
+  if (stream) setStatus('active', '画面共有中');
+  addLog('info', '読み上げを停止しました。');
+}
+
+// ─── OCR loop ───
+function scheduleOCR() {
+  if (!isRunning) return;
+  runOCR().finally(() => {
+    const interval = parseInt(document.getElementById('intervalRange').value) * 1000;
+    ocrInterval = setTimeout(scheduleOCR, interval);
+  });
+}
+
+async function runOCR() {
+  if (!videoEl || videoEl.readyState < 2 || !cropRect) return;
+
+  const vw = videoEl.videoWidth;
+  const vh = videoEl.videoHeight;
+  const cx = Math.round(cropRect.x * vw);
+  const cy = Math.round(cropRect.y * vh);
+  const cw = Math.round(cropRect.w * vw);
+  const ch = Math.round(cropRect.h * vh);
+
+  ocrCanvas.width = cw;
+  ocrCanvas.height = ch;
+  ocrCtx.drawImage(videoEl, cx, cy, cw, ch, 0, 0, cw, ch);
+
+  try {
+    const result = await Tesseract.recognize(ocrCanvas, 'jpn+eng', {
+      logger: () => {}
+    });
+    const raw = result.data.text.trim();
+    processOCRResult(raw);
+  } catch (e) {
+    addLog('info', 'OCRエラー: ' + e.message);
+  }
+}
+
+// ─── Process OCR text ───
+function processOCRResult(raw) {
+  if (!raw) return;
+
+  const dedup = document.getElementById('dedupToggle').checked;
+  const maxChars = parseInt(document.getElementById('maxChars').value) || 100;
+  const skipWords = document.getElementById('skipWords').value
+    .split('\n').map(s => s.trim()).filter(Boolean);
+
+  // Split into lines and process
+  const lines = raw.split('\n')
+    .map(l => l.trim())
+    .filter(l => l.length > 1 && l.length <= maxChars);
+
+  let spoken = false;
+  for (const line of lines) {
+    if (skipWords.some(w => line.includes(w))) continue;
+    if (dedup && lastTexts.has(line)) continue;
+
+    lastTexts.add(line);
+    // Keep set manageable
+    if (lastTexts.size > 200) {
+      const first = lastTexts.values().next().value;
+      lastTexts.delete(first);
+    }
+
+    speak(line);
+    spoken = true;
+  }
+
+  if (!spoken && lines.length > 0) {
+    addLog('ocr', '(重複/スキップ) ' + lines[0].substring(0, 40));
+  }
+}
+
+// ─── Speech ───
+const queue = [];
+let isSpeaking = false;
+
+function speak(text) {
+  queue.push(text);
+  addLog('speaking', text);
+  if (!isSpeaking) drainQueue();
+}
+
+function drainQueue() {
+  if (queue.length === 0) { isSpeaking = false; return; }
+  isSpeaking = true;
+  const text = queue.shift();
+  const utt = new SpeechSynthesisUtterance(text);
+
+  const sel = document.getElementById('voiceSelect');
+  const voice = voices.find(v => v.name === sel.value);
+  if (voice) utt.voice = voice;
+
+  utt.rate = parseFloat(document.getElementById('rateRange').value);
+  utt.volume = parseFloat(document.getElementById('volRange').value);
+  utt.pitch = parseFloat(document.getElementById('pitchRange').value);
+
+  utt.onend = () => drainQueue();
+  utt.onerror = () => drainQueue();
+
+  speechSynthesis.speak(utt);
+}
+
+// ─── Test speech ───
+document.getElementById('testSpeech').addEventListener('click', () => {
+  speak('GRAVITYの音声ルームへようこそ。読み上げテストです。');
+});
+
+// ─── Log ───
+function addLog(type, text) {
+  const list = document.getElementById('logList');
+  const empty = list.querySelector('.empty-log');
+  if (empty) empty.remove();
+
+  const time = new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const item = document.createElement('div');
+  item.className = `log-item ${type}`;
+  item.innerHTML = `<span class="log-time">${time}</span><span class="log-text">${escHtml(text)}</span>`;
+  list.appendChild(item);
+  list.scrollTop = list.scrollHeight;
+
+  // Keep max 100 entries
+  while (list.children.length > 100) list.removeChild(list.firstChild);
+}
+
+function escHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+document.getElementById('clearLog').addEventListener('click', () => {
+  const list = document.getElementById('logList');
+  list.innerHTML = '<div class="empty-log">ログをクリアしました</div>';
+});
+
+// ─── Status ───
+function setStatus(state, text) {
+  const dot = document.getElementById('statusDot');
+  const label = document.getElementById('statusText');
+  dot.className = 'status-dot' + (state ? ' ' + state : '');
+  label.textContent = text;
+}
+</script>
+</body>
+</html>
